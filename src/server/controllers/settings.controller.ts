@@ -46,6 +46,11 @@ import {
   normalizeVoiceCommandAliases,
   type VoiceCommandAliases,
 } from "~/shared/voice-command-aliases";
+import {
+  VOICE_COMMAND_INFERENCE_MODES,
+  isVoiceCommandInferenceMode,
+  type VoiceCommandInferenceMode,
+} from "~/shared/voice-inference";
 import { json, parseJsonBody } from "./_helpers";
 
 const COMMIT_CLI_SETTING_KEY = "commit_cli";
@@ -53,6 +58,9 @@ const DEFAULT_AGENT_SETTING_KEY = "default_agent";
 const DEFAULT_MODEL_SETTING_KEY = "default_model";
 const ANNOTATION_AGENT_SETTING_KEY = "annotation_agent";
 const ANNOTATION_MODEL_SETTING_KEY = "annotation_model";
+const VOICE_COMMAND_INFERENCE_MODE_SETTING_KEY = "voice_command_inference_mode";
+const VOICE_INFERENCE_AGENT_SETTING_KEY = "voice_inference_agent";
+const VOICE_INFERENCE_MODEL_SETTING_KEY = "voice_inference_model";
 const GIT_DIFF_CHANGED_FILES_VIEW_KEY = "git_diff_changed_files_view";
 const GIT_DIFF_CHANGED_FILES_WIDTH_KEY = "git_diff_changed_files_width";
 const SELECTED_WORKTREE_BY_PROJECT_KEY = "selected_worktree_by_project";
@@ -104,6 +112,7 @@ const updateSettingsBody = z
     automaticUpdateInstallOnQuitEnabled: z.boolean(),
     worktreesEnabled: z.boolean(),
     voiceControlEnabled: z.boolean(),
+    voiceCommandInferenceMode: z.enum(VOICE_COMMAND_INFERENCE_MODES),
     gitDiffChangedFilesView: z.enum(GIT_DIFF_CHANGED_FILES_VIEWS).nullable(),
     gitDiffChangedFilesWidth: z
       .number()
@@ -117,6 +126,8 @@ const updateSettingsBody = z
     terminalZoomLevel: z.number().int().min(TERMINAL_ZOOM_MIN).max(TERMINAL_ZOOM_MAX),
     defaultAgent: z.enum(AI_RUNTIME_HARNESS_VALUES),
     defaultModel: aiModelBody,
+    voiceInferenceAgent: z.enum(AI_RUNTIME_HARNESS_VALUES),
+    voiceInferenceModel: aiModelBody,
     annotationAgent: z.enum(AI_RUNTIME_HARNESS_VALUES),
     annotationModel: aiModelBody,
     voiceCommandAliases: voiceCommandAliasesBody,
@@ -140,6 +151,21 @@ function getDefaultAgentSetting(): AiRuntimeHarness {
 
 function getDefaultModelSetting(): AiModelId | null {
   const value = getSetting(DEFAULT_MODEL_SETTING_KEY);
+  return normalizeAiModelId(value);
+}
+
+function getVoiceCommandInferenceModeSetting(): VoiceCommandInferenceMode {
+  const value = getSetting(VOICE_COMMAND_INFERENCE_MODE_SETTING_KEY);
+  return isVoiceCommandInferenceMode(value) ? value : "heuristic";
+}
+
+function getVoiceInferenceAgentSetting(): AiRuntimeHarness {
+  const value = getSetting(VOICE_INFERENCE_AGENT_SETTING_KEY);
+  return isAiRuntimeHarness(value) ? value : "claude-code";
+}
+
+function getVoiceInferenceModelSetting(): AiModelId | null {
+  const value = getSetting(VOICE_INFERENCE_MODEL_SETTING_KEY);
   return normalizeAiModelId(value);
 }
 
@@ -206,6 +232,7 @@ function settingsPayload() {
     ),
     worktreesEnabled: getBooleanSetting("worktrees_enabled", false),
     voiceControlEnabled: getBooleanSetting("voice_control_enabled", false),
+    voiceCommandInferenceMode: getVoiceCommandInferenceModeSetting(),
     gitDiffChangedFilesView: getGitDiffChangedFilesViewSetting(),
     gitDiffChangedFilesWidth: getGitDiffChangedFilesWidthSetting(),
     projectsDashboardView: getProjectsDashboardViewSetting(),
@@ -214,6 +241,8 @@ function settingsPayload() {
     terminalZoomLevel: getTerminalZoomLevelSetting(),
     defaultAgent: getDefaultAgentSetting(),
     defaultModel: getDefaultModelSetting(),
+    voiceInferenceAgent: getVoiceInferenceAgentSetting(),
+    voiceInferenceModel: getVoiceInferenceModelSetting(),
     annotationAgent: getAnnotationAgentSetting(),
     annotationModel: getAnnotationModelSetting(),
     voiceCommandAliases: getVoiceCommandAliasesSetting(),
@@ -273,6 +302,9 @@ export async function update(request: Request): Promise<Response> {
   if (body.voiceControlEnabled !== undefined) {
     setBooleanSetting("voice_control_enabled", body.voiceControlEnabled);
   }
+  if (body.voiceCommandInferenceMode !== undefined) {
+    setSetting(VOICE_COMMAND_INFERENCE_MODE_SETTING_KEY, body.voiceCommandInferenceMode);
+  }
   if (body.gitDiffChangedFilesView !== undefined) {
     if (body.gitDiffChangedFilesView === null) {
       deleteSetting(GIT_DIFF_CHANGED_FILES_VIEW_KEY);
@@ -322,6 +354,16 @@ export async function update(request: Request): Promise<Response> {
       deleteSetting(DEFAULT_MODEL_SETTING_KEY);
     } else {
       setSetting(DEFAULT_MODEL_SETTING_KEY, body.defaultModel);
+    }
+  }
+  if (body.voiceInferenceAgent !== undefined) {
+    setSetting(VOICE_INFERENCE_AGENT_SETTING_KEY, body.voiceInferenceAgent);
+  }
+  if (body.voiceInferenceModel !== undefined) {
+    if (body.voiceInferenceModel === null) {
+      deleteSetting(VOICE_INFERENCE_MODEL_SETTING_KEY);
+    } else {
+      setSetting(VOICE_INFERENCE_MODEL_SETTING_KEY, body.voiceInferenceModel);
     }
   }
   if (body.annotationAgent !== undefined) {

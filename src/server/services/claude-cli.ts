@@ -8,6 +8,7 @@ import { isWindowsCommandScript } from "../../../electron/windows-cmd";
 
 export type RunCliOptions = {
   cwd?: string;
+  env?: Record<string, string>;
   /** Stdin payload. If supplied, child gets a real stdin pipe instead of "ignore". */
   input?: string;
   /** Override the timeout. Defaults to 60s — long enough for headless `claude -p` calls. */
@@ -83,9 +84,13 @@ export function runCli(
   args: string[],
   options: RunCliOptions = {},
 ): Promise<string> {
-  const { cwd, input, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
+  const { cwd, env, input, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   return new Promise((resolve, reject) => {
-    const invocation = buildCliSpawnInvocation(cmd, args);
+    const invocation = buildCliSpawnInvocation(
+      cmd,
+      args,
+      env ? { ...sanitizedProcessEnv(), ...env } : undefined,
+    );
     const child = spawn(invocation.command, invocation.args, {
       cwd,
       env: invocation.env,

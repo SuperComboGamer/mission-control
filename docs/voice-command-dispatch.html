@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mission Control — Voice command dispatch (after fuzzy match)</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1117;
+        --surface: #1a1d27;
+        --text: #e6e8ef;
+        --muted: #9aa3b2;
+        --accent: #6ea8fe;
+        --border: #2a3142;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.5;
+      }
+      header {
+        padding: 1.5rem 2rem 0.5rem;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+      h1 {
+        margin: 0 0 0.35rem;
+        font-size: 1.35rem;
+        font-weight: 600;
+      }
+      h2 {
+        margin: 2rem 0 0.75rem;
+        font-size: 1.05rem;
+        font-weight: 600;
+        color: var(--accent);
+      }
+      p.lead {
+        margin: 0;
+        color: var(--muted);
+        max-width: 80ch;
+        font-size: 0.95rem;
+      }
+      main {
+        padding: 1.5rem 2rem 3rem;
+        overflow-x: auto;
+      }
+      .note {
+        margin: 0 0 1.25rem;
+        padding: 0.85rem 1rem;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        font-size: 0.9rem;
+        max-width: 90ch;
+      }
+      .note strong {
+        color: var(--accent);
+      }
+      code,
+      .file {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.88em;
+      }
+      .file {
+        color: var(--accent);
+      }
+      table {
+        width: 100%;
+        max-width: 1100px;
+        border-collapse: collapse;
+        font-size: 0.88rem;
+        margin: 0.5rem 0 1.5rem;
+      }
+      th,
+      td {
+        border: 1px solid var(--border);
+        padding: 0.55rem 0.7rem;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: var(--surface);
+        font-weight: 600;
+      }
+      .mermaid {
+        min-width: 900px;
+      }
+      footer {
+        padding: 0 2rem 2rem;
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>After fuzzy match — what actually runs?</h1>
+      <p class="lead">
+        Once <span class="file">parseVoiceCommand()</span> returns a
+        <code>VoiceCommand</code>, <span class="file">VoiceController.runCommand()</span> either calls
+        something directly or fires a <code>mc:voice-*</code> window CustomEvent. It does
+        <strong>not</strong> synthesize hotkeys, and it does <strong>not</strong> use MCP.
+      </p>
+    </header>
+    <main>
+      <div class="note">
+        <strong>Deploy script example:</strong> saying “deploy to prod” →
+        <span class="file">matchProjects()</span> fuzzy-matches the script <em>name</em> → returns
+        <code>{ kind: "run-script", scriptId }</code> →
+        <span class="file">dispatchVoiceRunScript(scriptId)</span> → project route listener →
+        <span class="file">runScript(script)</span> — the <em>same function</em> the scripts UI button calls.
+      </div>
+
+      <h2>Dispatch matrix</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Matched intent</th>
+            <th>Mechanism</th>
+            <th>Listener / handler</th>
+            <th>Final side effect</th>
+            <th>Same as UI / hotkey?</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>switch-project</code></td>
+            <td><strong>Direct call</strong> (no event)</td>
+            <td><span class="file">VoiceController.goToProject()</span></td>
+            <td><span class="file">router.navigate("/projects/$id")</span></td>
+            <td>Navigation only</td>
+          </tr>
+          <tr>
+            <td><code>switch-ambiguous</code></td>
+            <td><strong>Direct state</strong></td>
+            <td><span class="file">setDisambiguation()</span> → <span class="file">VoiceDisambiguation</span></td>
+            <td>User picks project → navigate</td>
+            <td>Voice-only UI</td>
+          </tr>
+          <tr>
+            <td><code>run-project</code></td>
+            <td><strong>CustomEvent</strong> <code>mc:voice-run-project</code></td>
+            <td><span class="file">projects.$id.tsx</span> <code>onRun</code></td>
+            <td><span class="file">runLaunch()</span> or <span class="file">stopLaunch()</span></td>
+            <td>Same body as hotkey <code>project.runToggle</code> (⌘.) — duplicated, not synthesized</td>
+          </tr>
+          <tr>
+            <td><code>run-script</code> e.g. deploy</td>
+            <td><strong>CustomEvent</strong> <code>mc:voice-run-script</code> + <code>detail.scriptId</code></td>
+            <td><span class="file">projects.$id.tsx</span> <code>onRunScript</code></td>
+            <td><span class="file">runScript(script)</span> → <span class="file">executeScript()</span> → <span class="file">createTerminal({ startCommand })</span></td>
+            <td>Same <span class="file">runScript</span> passed to scripts panel <code>onRun=</code></td>
+          </tr>
+          <tr>
+            <td><code>open-browser</code></td>
+            <td><strong>CustomEvent</strong> <code>mc:voice-open-browser</code></td>
+            <td><span class="file">projects.$id.tsx</span> <code>onOpenBrowser</code></td>
+            <td><span class="file">openExternal(project.launchUrl)</span></td>
+            <td>Same as launch URL open action</td>
+          </tr>
+          <tr>
+            <td><code>open-diff</code></td>
+            <td><strong>CustomEvent</strong> <code>mc:voice-open-diff</code></td>
+            <td><span class="file">projects.$id.tsx</span> <code>onOpenDiff</code></td>
+            <td><span class="file">setDiffViewOpen(true)</span></td>
+            <td>Opens git diff panel state</td>
+          </tr>
+          <tr>
+            <td><code>ship</code></td>
+            <td><strong>CustomEvent</strong> <code>mc:voice-ship</code></td>
+            <td><span class="file">CommitPushButton.tsx</span> <code>onVoiceShip</code></td>
+            <td><span class="file">onCommitAndPush()</span> — git commit + push flow</td>
+            <td>Same as clicking the Ship button</td>
+          </tr>
+          <tr>
+            <td><code>new-agent</code></td>
+            <td><strong>CustomEvent</strong> <code>mc:voice-new-agent</code> + prompt/agent</td>
+            <td><span class="file">projects.$id.tsx</span> <code>startVoiceAgent</code></td>
+            <td><span class="file">createSession()</span> → <span class="file">setPendingInitialInput</span> → <span class="file">TerminalPane</span> PTY spawn</td>
+            <td>Like New Agent UI, but seeds spoken task via <span class="file">initialInput</span></td>
+          </tr>
+          <tr>
+            <td><code>unrecognized</code> + xterm focused</td>
+            <td><strong>CustomEvent</strong> <code>mc:voice-paste-to-focused-session</code></td>
+            <td><span class="file">TerminalPane.tsx</span> <code>onVoicePaste</code></td>
+            <td><span class="file">term.paste(text)</span> into focused agent terminal</td>
+            <td>Dictation, not a command</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Deploy script deep dive</h2>
+      <pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant VC as VoiceController<br/>runCommand()
+  participant PI as voice-intent.ts<br/>parseVoiceCommand
+  participant PM as project-match.ts<br/>matchProjects
+  participant VE as voice-events.ts<br/>dispatchVoiceRunScript
+  participant Win as window
+  participant Route as projects.$id.tsx<br/>useEffect listener
+  participant RS as runScript()
+  participant ES as executeScript()
+  participant CT as user-terminal-store<br/>createTerminal()
+  participant API as api.createUserTerminal
+  participant UTP as UserTerminalPane<br/>ensurePty()
+  participant PTY as electron.pty.spawn<br/>shell: true
+
+  VC->>PI: parseVoiceCommand("deploy to prod", scripts=[...])
+  PI->>PM: matchProjects("deploy to prod", scripts, name)
+  Note right of PM: fuzzy + Levenshtein +<br/>double-metaphone on script.name
+  PM-->>PI: confident match → scriptId
+  PI-->>VC: { kind: run-script, scriptId, scriptName }
+
+  VC->>VE: dispatchVoiceRunScript(scriptId)
+  VE->>Win: CustomEvent mc:voice-run-script<br/>detail: { scriptId }
+
+  Win->>Route: onRunScript event
+  Route->>Route: customScripts.find(id)
+  Route->>RS: runScript(script)
+
+  alt script has args
+    RS->>RS: setArgsScript(script) — modal first
+  else no args
+    RS->>ES: executeScript(script, script.command)
+    ES->>CT: createTerminal({ name, startCommand: command })
+    CT->>API: POST user-terminal row
+    CT->>CT: open user terminal panel
+    UTP->>PTY: spawn(command via sh -l -c)
+    PTY-->>UTP: ptyId — deploy runs in shell
+  end
+      </pre>
+
+      <h2>Architecture overview</h2>
+      <pre class="mermaid">
+flowchart TD
+  subgraph parse [Already matched]
+    A[Transcript text] --> B[parseVoiceCommand]
+    B --> C{VoiceCommand.kind}
+  end
+
+  subgraph direct [Direct — no bus]
+    C -->|switch-project| D[router.navigate]
+    C -->|switch-ambiguous| E[VoiceDisambiguation modal]
+  end
+
+  subgraph bus [mc:voice-* CustomEvent bus<br/>voice-events.ts]
+    C -->|run-project| F[dispatchVoiceRunProject]
+    C -->|run-script| G[dispatchVoiceRunScript]
+    C -->|open-browser| H[dispatchVoiceOpenBrowser]
+    C -->|open-diff| I[dispatchVoiceOpenDiff]
+    C -->|ship| J[dispatchVoiceShip]
+    C -->|new-agent| K[dispatchVoiceNewAgent]
+    C -->|dictation| L[dispatchVoicePasteToFocusedSession]
+  end
+
+  subgraph listeners [Who listens]
+    F --> M[projects.$id onRun]
+    G --> N[projects.$id onRunScript]
+    H --> O[projects.$id onOpenBrowser]
+    I --> P[projects.$id onOpenDiff]
+    J --> Q[CommitPushButton onVoiceShip]
+    K --> R[projects.$id startVoiceAgent]
+    L --> S[TerminalPane onVoicePaste]
+  end
+
+  subgraph effects [Shared implementation functions]
+    M --> T["runLaunch() / stopLaunch()<br/>(same logic as hotkey project.runToggle)"]
+    N --> U["runScript() — shared with scripts UI"]
+    U --> V["createTerminal({ startCommand })"]
+    V --> W["UserTerminalPane → electron.pty.spawn"]
+    Q --> X[onCommitAndPush git flow]
+    R --> Y["createSession() + setPendingInitialInput"]
+    Y --> Z["TerminalPane → agent PTY + initialInput write"]
+    S --> AA[term.paste into xterm]
+  end
+
+  subgraph notused [Not used]
+    NB1[No MCP]
+    NB2[No synthetic hotkeys]
+    NB3[No LLM routing]
+  end
+      </pre>
+
+      <h2>Script name fuzzy match (where deploy is recognized)</h2>
+      <pre class="mermaid">
+flowchart LR
+  T["Transcript: deploy to prod"] --> C[cleanTranscript]
+  C --> S["Strip optional verb prefix<br/>run / execute / do / start"]
+  S --> Q["scriptQuery = deploy to prod"]
+  Q --> M[matchProjects query vs script.name]
+  M --> F[fuzzyScore substring]
+  M --> L[Levenshtein on squashed strings]
+  M --> P[doubleMetaphone homophones]
+  F --> SC[combined score]
+  L --> SC
+  P --> SC
+  SC --> CF{confident?<br/>score ≥ 0.82<br/>and margin ≥ 0.12}
+  CF -->|yes| RS[return run-script + scriptId]
+  CF -->|no| NX[fall through to other intents<br/>or unrecognized]
+      </pre>
+    </main>
+    <footer>
+      Key files:
+      <span class="file">src/components/views/VoiceController.tsx</span> ·
+      <span class="file">src/lib/voice-events.ts</span> ·
+      <span class="file">src/lib/voice-intent.ts</span> ·
+      <span class="file">src/lib/project-match.ts</span> ·
+      <span class="file">src/routes/projects.$id.tsx</span> ·
+      <span class="file">src/lib/user-terminal-store.tsx</span> ·
+      <span class="file">src/components/views/UserTerminalPane.tsx</span>
+    </footer>
+
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: "dark",
+        sequence: { actorMargin: 50, messageMargin: 30 },
+        flowchart: { curve: "basis" },
+      });
+    </script>
+  </body>
+</html>

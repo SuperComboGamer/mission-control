@@ -29,6 +29,7 @@ import * as healthController from "./controllers/health.controller";
 import * as diagramsController from "./controllers/diagrams.controller";
 import * as markdownController from "./controllers/markdown.controller";
 import * as aiRuntimeModelsController from "./controllers/ai-runtime-models.controller";
+import * as voiceController from "./controllers/voice.controller";
 
 const AGENT_HOOK_PATH = /^\/api\/hooks\/([a-z0-9-]+)$/;
 const PROJECT_PATH = /^\/api\/projects\/([^/]+)$/;
@@ -372,6 +373,9 @@ async function dispatch(
   // Markdown annotation refine (AI rewrite from reviewer comments)
   if (pathname === "/api/markdown/refine" && method === "POST") {
     return markdownController.refine(request);
+  }
+  if (pathname === "/api/voice/infer" && method === "POST") {
+    return voiceController.infer(request);
   }
 
   // Usage + events

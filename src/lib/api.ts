@@ -24,6 +24,11 @@ import type {
   AiRuntimeModelsResponse,
 } from "~/shared/ai-runtime-defaults";
 import type {
+  VoiceCommandInferenceMode,
+  VoiceInferenceRequest,
+  VoiceInferenceResponse,
+} from "~/shared/voice-inference";
+import type {
   GitDiffChangedFilesView,
   ProjectsDashboardView,
   SelectedWorktreeByProject,
@@ -57,6 +62,8 @@ export type AppSettings = {
   worktreesEnabled: boolean;
   /** Experimental: push-to-talk voice control (off by default). */
   voiceControlEnabled: boolean;
+  /** How spoken transcripts are mapped to Mission Control commands. */
+  voiceCommandInferenceMode: VoiceCommandInferenceMode;
   gitDiffChangedFilesView: GitDiffChangedFilesView | null;
   gitDiffChangedFilesWidth: number | null;
   /** Projects dashboard layout — cards (default) or table. */
@@ -75,6 +82,9 @@ export type AppSettings = {
    */
   defaultAgent: AiRuntimeHarness;
   defaultModel: AiModelId | null;
+  /** Harness/model used when voice command inference is set to LLM. */
+  voiceInferenceAgent: AiRuntimeHarness;
+  voiceInferenceModel: AiModelId | null;
   /**
    * Model used by the markdown-preview "Refine" action (rewrites a .md file from
    * reviewer annotations). `null` means "not set" — the selected CLI uses its own
@@ -438,6 +448,7 @@ export const api = {
         | "automaticUpdateInstallOnQuitEnabled"
         | "worktreesEnabled"
         | "voiceControlEnabled"
+        | "voiceCommandInferenceMode"
         | "gitDiffChangedFilesView"
         | "gitDiffChangedFilesWidth"
         | "projectsDashboardView"
@@ -446,6 +457,8 @@ export const api = {
         | "terminalZoomLevel"
         | "defaultAgent"
         | "defaultModel"
+        | "voiceInferenceAgent"
+        | "voiceInferenceModel"
         | "annotationAgent"
         | "annotationModel"
         | "voiceCommandAliases"
@@ -459,6 +472,12 @@ export const api = {
 
   refineMarkdown: (body: MarkdownRefineRequest) =>
     req<MarkdownRefineResponse>("/api/markdown/refine", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  inferVoiceCommand: (body: VoiceInferenceRequest) =>
+    req<VoiceInferenceResponse>("/api/voice/infer", {
       method: "POST",
       body: JSON.stringify(body),
     }),

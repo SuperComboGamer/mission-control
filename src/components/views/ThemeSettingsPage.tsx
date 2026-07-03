@@ -55,6 +55,9 @@ export function ThemeSettingsPage() {
     annotationModel: settings?.annotationModel ?? null,
     voiceCommandAliases: settings?.voiceCommandAliases ?? emptyVoiceCommandAliases(),
     voiceControlEnabled: settings?.voiceControlEnabled ?? false,
+    voiceCommandInferenceMode: settings?.voiceCommandInferenceMode ?? "heuristic",
+    voiceInferenceAgent: settings?.voiceInferenceAgent ?? "claude-code",
+    voiceInferenceModel: settings?.voiceInferenceModel ?? null,
     ...queryClient.getQueryData<AppSettings>(queryKeys.settings),
     worktreesEnabled:
       queryClient.getQueryData<AppSettings>(queryKeys.settings)?.worktreesEnabled ??

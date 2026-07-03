@@ -89,6 +89,64 @@ describe("settings API", () => {
     });
   });
 
+  it("defaults voice command inference to heuristic with Claude Code for LLM mode", async () => {
+    const response = await handleApiRequest(authedRequest("http://localhost/api/settings"));
+    expect(await jsonBody(response!)).toMatchObject({
+      voiceCommandInferenceMode: "heuristic",
+      voiceInferenceAgent: "claude-code",
+      voiceInferenceModel: null,
+    });
+  });
+
+  it("persists voice command inference mode and LLM harness independently", async () => {
+    const update = await handleApiRequest(
+      authedRequest("http://localhost/api/settings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          voiceCommandInferenceMode: "llm",
+          voiceInferenceAgent: "cursor-cli",
+          voiceInferenceModel: "gpt-5.5-extra-high",
+        }),
+      }),
+    );
+    const read = await handleApiRequest(authedRequest("http://localhost/api/settings"));
+
+    expect(update?.status).toBe(200);
+    expect(await jsonBody(update!)).toMatchObject({
+      voiceCommandInferenceMode: "llm",
+      voiceInferenceAgent: "cursor-cli",
+      voiceInferenceModel: "gpt-5.5-extra-high",
+      defaultAgent: "claude-code",
+      defaultModel: null,
+    });
+    expect(await jsonBody(read!)).toMatchObject({
+      voiceCommandInferenceMode: "llm",
+      voiceInferenceAgent: "cursor-cli",
+      voiceInferenceModel: "gpt-5.5-extra-high",
+    });
+  });
+
+  it("rejects invalid voice inference settings", async () => {
+    const mode = await handleApiRequest(
+      authedRequest("http://localhost/api/settings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ voiceCommandInferenceMode: "magic" }),
+      }),
+    );
+    const model = await handleApiRequest(
+      authedRequest("http://localhost/api/settings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ voiceInferenceModel: "gpt 5 with spaces" }),
+      }),
+    );
+
+    expect(mode?.status).toBe(400);
+    expect(model?.status).toBe(400);
+  });
+
   it("has no custom voice command aliases by default", async () => {
     const response = await handleApiRequest(authedRequest("http://localhost/api/settings"));
     expect(await jsonBody(response!)).toMatchObject({

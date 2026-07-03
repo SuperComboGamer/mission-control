@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mission Control — Voice / Whisper Flow</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1117;
+        --surface: #1a1d27;
+        --text: #e6e8ef;
+        --muted: #9aa3b2;
+        --accent: #6ea8fe;
+        --border: #2a3142;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.5;
+      }
+      header {
+        padding: 1.5rem 2rem 0.5rem;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+      h1 {
+        margin: 0 0 0.35rem;
+        font-size: 1.35rem;
+        font-weight: 600;
+      }
+      p.lead {
+        margin: 0;
+        color: var(--muted);
+        max-width: 72ch;
+        font-size: 0.95rem;
+      }
+      main {
+        padding: 1.5rem 2rem 3rem;
+        overflow-x: auto;
+      }
+      .note {
+        margin: 0 0 1.25rem;
+        padding: 0.85rem 1rem;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        font-size: 0.9rem;
+        max-width: 90ch;
+      }
+      .note strong {
+        color: var(--accent);
+      }
+      .mermaid {
+        min-width: 960px;
+      }
+      footer {
+        padding: 0 2rem 2rem;
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Push-to-talk → Whisper → App actions</h1>
+      <p class="lead">
+        End-to-end voice control in Mission Control. Transcription is local (whisper.cpp,
+        <code>ggml-base.en.bin</code>). Command routing is deterministic — no LLM and no MCP on the hot path.
+      </p>
+    </header>
+    <main>
+      <div class="note">
+        <strong>Not MCP:</strong> After transcription, the app uses an in-renderer regex/heuristic parser
+        (<code>voice-intent.ts</code>) and dispatches <code>mc:voice-*</code> window CustomEvents. Project-scoped
+        listeners perform the action (navigate, run launch, spawn agent PTY, paste into terminal, etc.).
+      </div>
+
+      <pre class="mermaid">
+sequenceDiagram
+  autonumber
+  actor User
+  participant PTT as PTT input<br/>keybinding or mic button
+  participant VC as VoiceController<br/>renderer root
+  participant Cap as voice-capture<br/>Web Audio API
+  participant IPC as Electron preload<br/>voice IPC
+  participant Main as Electron main<br/>whisper-server.ts
+  participant WS as whisper-server child<br/>whisper.cpp + base.en
+  participant Parse as voice-intent.ts<br/>regex parser (no LLM)
+  participant Bus as mc:voice-* CustomEvents<br/>window command bus
+  participant Proj as projects.$id route<br/>and other listeners
+  participant Act as App side effects<br/>nav / launch / PTY / git
+
+  Note over User,Act: Gated by Settings → Experimental → Voice control (Electron only)
+
+  User->>PTT: Hold push-to-talk
+  alt Keyboard shortcut
+    PTT->>VC: usePushToTalk onStart
+  else Header mic button
+    PTT->>VC: mc:voice-ptt-start event
+  end
+
+  VC->>VC: Check whisper available (IPC)
+  VC->>Cap: startRecording() — getUserMedia
+  Cap-->>VC: mic stream + float chunks
+  VC->>VC: status = recording
+
+  User->>PTT: Release key / pointer
+  PTT->>VC: onStop / mc:voice-ptt-stop
+  VC->>Cap: stop() → 16 kHz mono 16-bit WAV
+  Cap-->>VC: ArrayBuffer WAV
+  VC->>VC: status = transcribing
+
+  VC->>IPC: voice.transcribe(wav, biasPrompt)
+  Note right of VC: biasPrompt = project names +<br/>custom aliases + command vocabulary
+  IPC->>Main: IPC voice:transcribe
+
+  alt First use (lazy warm)
+    Main->>WS: spawn whisper-server<br/>-m ggml-base.en.bin
+    WS-->>Main: HTTP ready on 127.0.0.1
+  end
+
+  Main->>WS: POST /inference<br/>WAV + initial_prompt
+  WS-->>Main: JSON { text }
+  Main-->>IPC: { ok: true, text }
+  IPC-->>VC: transcript string
+
+  VC->>Parse: parseVoiceCommand(text)
+  Parse-->>VC: VoiceCommand kind
+
+  alt switch-project
+    VC->>Act: router.navigate /projects/$id
+  else run-project
+    VC->>Bus: mc:voice-run-project
+    Bus->>Proj: onRun listener
+    Proj->>Act: runLaunch() or stopLaunch()
+  else open-browser
+    VC->>Bus: mc:voice-open-browser
+    Proj->>Act: openExternal(launchUrl)
+  else open-diff
+    VC->>Bus: mc:voice-open-diff
+    Proj->>Act: open diff view
+  else ship (commit & push)
+    VC->>Bus: mc:voice-ship
+    Proj->>Act: CommitPushButton handler
+  else run-script
+    VC->>Bus: mc:voice-run-script
+    Proj->>Act: run custom script
+  else new-agent
+    VC->>Bus: mc:voice-new-agent { prompt, agent }
+    Proj->>Proj: startVoiceAgent()
+    Proj->>Act: createSession + initialInput
+    Act->>Act: Spawn agent CLI in PTY<br/>(claude / codex / cursor / opencode)
+  else unrecognized + terminal focused
+    VC->>Bus: mc:voice-paste-to-focused-session
+    Bus->>Act: TerminalPane term.paste(text)
+  else unrecognized
+    VC->>VC: toast — no command matched
+  end
+
+  VC->>VC: status = idle
+      </pre>
+
+      <pre class="mermaid">
+flowchart TD
+  subgraph input [1. Capture]
+    A[Hold PTT key or mic button] --> B[VoiceController.begin]
+    B --> C[getUserMedia + ScriptProcessor]
+    C --> D[Release → encode 16 kHz WAV]
+  end
+
+  subgraph whisper [2. Local transcription]
+    D --> E[IPC voice:transcribe]
+    E --> F[Main: ensure whisper-server process]
+    F --> G["ggml-base.en.bin on loopback HTTP"]
+    G --> H["POST /inference + bias prompt"]
+    H --> I[Transcript text]
+  end
+
+  subgraph intent [3. Command routing — no MCP / no LLM]
+    I --> J[parseVoiceCommand regex + fuzzy project match]
+    J --> K{Matched intent?}
+  end
+
+  subgraph actions [4. Side effects via CustomEvent bus]
+    K -->|switch| L[Navigate to project]
+    K -->|run| M[Toggle dev server launch]
+    K -->|browser| N[Open launch URL externally]
+    K -->|diff| O[Git diff panel]
+    K -->|ship| P[Commit + push]
+    K -->|script| Q[Run project custom script]
+    K -->|agent| R[createSession with spoken task]
+    R --> S[PTY spawns agent CLI with initialInput]
+    K -->|dictation| T{Terminal focused?}
+    T -->|yes| U[Paste transcript into xterm]
+    T -->|no| V[Toast: unrecognized command]
+  end
+      </pre>
+    </main>
+    <footer>
+      Generated for Mission Control · Model: whisper.cpp <code>ggml-base.en.bin</code> · Parser:
+      <code>src/lib/voice-intent.ts</code>
+    </footer>
+
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: "dark",
+        sequence: { actorMargin: 60, messageMargin: 35 },
+        flowchart: { curve: "basis" },
+      });
+    </script>
+  </body>
+</html>

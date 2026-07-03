@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { toast } from "sonner";
+import { api } from "~/lib/api";
 import { getElectron, isElectron } from "~/lib/electron";
 import { useProjects, useSettings } from "~/queries";
 import { parseCustomScripts } from "~/shared/domain";
@@ -17,28 +18,14 @@ import {
   emptyVoiceCommandAliases,
   type VoiceCommandAliases,
 } from "~/shared/voice-command-aliases";
-import {
-  dispatchVoicePasteToFocusedSession,
-  dispatchVoiceNewAgent,
-  dispatchVoiceOpenBrowser,
-  dispatchVoiceOpenDiff,
-  dispatchVoiceRunProject,
-  dispatchVoiceRunScript,
-  dispatchVoiceShip,
-  VOICE_PTT_START_EVENT,
-  VOICE_PTT_STOP_EVENT,
-  VOICE_PTT_CANCEL_EVENT,
-} from "~/lib/voice-events";
+import { VOICE_PTT_START_EVENT, VOICE_PTT_STOP_EVENT, VOICE_PTT_CANCEL_EVENT } from "~/lib/voice-events";
+import { activeVoiceProjectId, dispatchVoiceCommand } from "~/lib/voice-command-dispatch";
 import { isSessionTerminalXtermFocused } from "~/lib/terminal-pane-helpers";
 import { RecordingIndicator, type VoiceStatus } from "./RecordingIndicator";
 import { VoiceDisambiguation } from "./VoiceDisambiguation";
 
 const WHISPER_UNAVAILABLE_MESSAGE =
   "Voice control is missing its bundled Whisper resources. Reinstall or update Mission Control.";
-
-function activeProjectId(pathname: string): string | null {
-  return /^\/projects\/([^/]+)/.exec(pathname)?.[1] ?? null;
-}
 
 // Prime whisper toward the user's project names + command vocabulary so it
 // transcribes "OwlTales" instead of "owl tails". whisper caps the prompt
@@ -80,8 +67,8 @@ export function VoiceController() {
   } | null>(null);
 
   // Latest values for the stable push-to-talk callbacks.
-  const ctx = useRef({ projects, pathname, voiceCommandAliases });
-  ctx.current = { projects, pathname, voiceCommandAliases };
+  const ctx = useRef({ projects, pathname, voiceCommandAliases, settings });
+  ctx.current = { projects, pathname, voiceCommandAliases, settings };
 
   // Experimental: gated behind Settings → Experimental → Voice control.
   const enabled = isElectron() && (settings?.voiceControlEnabled ?? false);
@@ -110,91 +97,46 @@ export function VoiceController() {
     toast.success(`Switched to ${projectName}`);
   };
 
-  const runCommand = (text: string) => {
+  const dispatchCommand = (
+    command: ReturnType<typeof parseVoiceCommand>,
+    text: string,
+    sessionInputFocused: boolean,
+  ) => {
+    dispatchVoiceCommand(command, {
+      pathname: ctx.current.pathname,
+      transcript: text,
+      sessionInputFocused,
+      onSwitchProject: goToProject,
+      onDisambiguate: (query, candidates) => setDisambiguation({ query, candidates }),
+    });
+  };
+
+  const runCommand = async (text: string) => {
     const projects = ctx.current.projects ?? [];
-    const current = projects.find((p) => p.id === activeProjectId(ctx.current.pathname));
+    const current = projects.find((p) => p.id === activeVoiceProjectId(ctx.current.pathname));
     const scripts = parseCustomScripts(current?.customScripts ?? null).map((s) => ({
       id: s.id,
       name: s.name,
     }));
     const sessionInputFocused = isSessionTerminalXtermFocused();
+    if (ctx.current.settings?.voiceCommandInferenceMode === "llm") {
+      const result = await api.inferVoiceCommand({
+        transcript: text,
+        activeProjectId: activeVoiceProjectId(ctx.current.pathname),
+        projects: projects.map((project) => ({ id: project.id, name: project.name })),
+        scripts,
+        aliases: ctx.current.voiceCommandAliases,
+        allowFreeformTask: !sessionInputFocused,
+        harness: ctx.current.settings.voiceInferenceAgent,
+        model: ctx.current.settings.voiceInferenceModel,
+      });
+      dispatchCommand(result.command, text, sessionInputFocused);
+      return;
+    }
     const command = parseVoiceCommand(text, projects, scripts, ctx.current.voiceCommandAliases, {
       allowFreeformTask: !sessionInputFocused,
     });
-    switch (command.kind) {
-      case "empty":
-        toast.info("Didn't catch that — try again.");
-        return;
-      case "switch-project":
-        goToProject(command.projectId, command.projectName);
-        return;
-      case "switch-ambiguous":
-        setDisambiguation({ query: command.query, candidates: command.candidates });
-        return;
-      case "switch-no-match":
-        toast.error(`No project matching “${command.query}”`);
-        return;
-      case "run-project":
-        if (!activeProjectId(ctx.current.pathname)) {
-          toast.error("Open a project first to run it.");
-          return;
-        }
-        dispatchVoiceRunProject();
-        toast.success("Running the project");
-        return;
-      case "open-browser":
-        if (!activeProjectId(ctx.current.pathname)) {
-          toast.error("Open a project first.");
-          return;
-        }
-        dispatchVoiceOpenBrowser();
-        toast.success("Opening in browser");
-        return;
-      case "run-script":
-        if (!activeProjectId(ctx.current.pathname)) {
-          toast.error("Open a project first.");
-          return;
-        }
-        dispatchVoiceRunScript(command.scriptId);
-        toast.success(`Running “${command.scriptName}”`);
-        return;
-      case "open-diff":
-        if (!activeProjectId(ctx.current.pathname)) {
-          toast.error("Open a project first.");
-          return;
-        }
-        dispatchVoiceOpenDiff();
-        toast.success("Opening changes");
-        return;
-      case "ship":
-        if (!activeProjectId(ctx.current.pathname)) {
-          toast.error("Open a project first to ship.");
-          return;
-        }
-        dispatchVoiceShip();
-        toast.success("Shipping…");
-        return;
-      case "new-agent":
-        if (!activeProjectId(ctx.current.pathname)) {
-          toast.error("Open a project first to start an agent.");
-          return;
-        }
-        dispatchVoiceNewAgent(command.prompt, command.agent);
-        toast.success(
-          command.prompt ? `Starting agent: “${command.prompt}”` : "Starting a new agent",
-        );
-        return;
-      case "unrecognized":
-        if (sessionInputFocused) {
-          const transcript = text.trim();
-          if (transcript && dispatchVoicePasteToFocusedSession(transcript)) return;
-          toast.info("Focused session isn't ready for voice input yet.");
-          return;
-        }
-        // Never spawn an agent on arbitrary speech — tell the user what to say.
-        toast.info('Didn\'t catch a command. Try "open <project>" or "create an agent to <task>".');
-        return;
-    }
+    dispatchCommand(command, text, sessionInputFocused);
   };
 
   const begin = async () => {
@@ -246,9 +188,12 @@ export function VoiceController() {
       );
       // A newer push-to-talk started while we were transcribing — drop this one.
       if (!live()) return;
-      setStatus("idle");
-      if (!result) return;
+      if (!result) {
+        setStatus("idle");
+        return;
+      }
       if (!result.ok) {
+        setStatus("idle");
         toast.error(
           result.code === "unavailable"
             ? WHISPER_UNAVAILABLE_MESSAGE
@@ -256,7 +201,8 @@ export function VoiceController() {
         );
         return;
       }
-      runCommand(result.text);
+      await runCommand(result.text);
+      if (live()) setStatus("idle");
     } catch (err) {
       if (live()) setStatus("idle");
       toast.error(err instanceof Error ? err.message : "Voice command failed.");

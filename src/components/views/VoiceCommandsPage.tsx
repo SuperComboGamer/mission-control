@@ -7,6 +7,7 @@ import { formatBinding } from "~/lib/keybindings/format";
 import { useKeybindings } from "~/lib/keybindings/store";
 import { VOICE_COMMANDS } from "~/lib/voice-intent";
 import { queryKeys, useSettings } from "~/queries";
+import { type AiModelId, type AiRuntimeHarness } from "~/shared/ai-runtime-defaults";
 import {
   emptyVoiceCommandAliases,
   MAX_VOICE_ALIASES_PER_COMMAND,
@@ -16,6 +17,8 @@ import {
   type VoiceAliasCommandId,
   type VoiceCommandAliases,
 } from "~/shared/voice-command-aliases";
+import type { VoiceCommandInferenceMode } from "~/shared/voice-inference";
+import { RuntimeDefaultControl, modelForSelectedHarness } from "./DefaultsSettingsPage";
 
 type Drafts = Record<VoiceAliasCommandId, string>;
 type Errors = Partial<Record<VoiceAliasCommandId, string>>;
@@ -35,6 +38,11 @@ export function VoiceCommandsPage() {
   const [errors, setErrors] = useState<Errors>({});
   const aliases = settings?.voiceCommandAliases ?? emptyVoiceCommandAliases();
   const voiceEnabled = settings?.voiceControlEnabled ?? false;
+  const inferenceMode = settings?.voiceCommandInferenceMode ?? "heuristic";
+  const voiceInferenceAgent = settings?.voiceInferenceAgent ?? "claude-code";
+  const voiceInferenceModel = settings?.voiceInferenceModel ?? null;
+  const [inferenceUpdating, setInferenceUpdating] = useState(false);
+  const [inferenceError, setInferenceError] = useState<string | null>(null);
 
   const updateAliases = async (nextAliases: VoiceCommandAliases) => {
     const previous = queryClient.getQueryData<AppSettings>(queryKeys.settings);
@@ -51,6 +59,37 @@ export function VoiceCommandsPage() {
     } catch (error) {
       if (previous) queryClient.setQueryData(queryKeys.settings, previous);
       throw error;
+    }
+  };
+
+  const updateInferenceSettings = async (
+    patch: Partial<
+      Pick<
+        AppSettings,
+        "voiceCommandInferenceMode" | "voiceInferenceAgent" | "voiceInferenceModel"
+      >
+    >,
+  ) => {
+    if (inferenceUpdating) return;
+    setInferenceUpdating(true);
+    setInferenceError(null);
+    await queryClient.cancelQueries({ queryKey: queryKeys.settings });
+    const previous = queryClient.getQueryData<AppSettings>(queryKeys.settings);
+    const base = previous ?? settings;
+    if (base) {
+      queryClient.setQueryData<AppSettings>(queryKeys.settings, {
+        ...base,
+        ...patch,
+      });
+    }
+    try {
+      const next = await api.updateSettings(patch);
+      queryClient.setQueryData(queryKeys.settings, next);
+    } catch (error) {
+      if (previous) queryClient.setQueryData(queryKeys.settings, previous);
+      setInferenceError(error instanceof Error ? error.message : "Could not save voice settings.");
+    } finally {
+      setInferenceUpdating(false);
     }
   };
 
@@ -132,6 +171,83 @@ export function VoiceCommandsPage() {
             Settings → Experimental → Voice control.
           </div>
         )}
+        <section
+          aria-labelledby="voice-inference-heading"
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+            padding: "12px 14px",
+            background: "var(--surface-0)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+          }}
+        >
+          <div>
+            <h2
+              id="voice-inference-heading"
+              style={{ margin: "0 0 4px", fontSize: 15, color: "var(--text)" }}
+            >
+              Command inference
+            </h2>
+            <div style={{ fontSize: 12, color: "var(--text-dim)", lineHeight: 1.55 }}>
+              Choose whether transcripts use the local keyword parser or a selected harness with
+              Mission Control MCP tools.
+            </div>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Voice command inference mode"
+            style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}
+          >
+            <InferenceModeOption
+              mode="heuristic"
+              title="Heuristic"
+              description="Fast local parser with fuzzy project/script matching."
+              selected={inferenceMode === "heuristic"}
+              disabled={inferenceUpdating}
+              onSelect={() =>
+                void updateInferenceSettings({ voiceCommandInferenceMode: "heuristic" })
+              }
+            />
+            <InferenceModeOption
+              mode="llm"
+              title="LLM"
+              description="Selected harness chooses a command through the voice MCP tool."
+              selected={inferenceMode === "llm"}
+              disabled={inferenceUpdating}
+              onSelect={() => void updateInferenceSettings({ voiceCommandInferenceMode: "llm" })}
+            />
+          </div>
+          {inferenceMode === "llm" && (
+            <RuntimeDefaultControl
+              agent={voiceInferenceAgent}
+              model={voiceInferenceModel}
+              disabled={inferenceUpdating}
+              onAgentSelect={(agent: AiRuntimeHarness) =>
+                void updateInferenceSettings({
+                  voiceInferenceAgent: agent,
+                  voiceInferenceModel: modelForSelectedHarness(agent, voiceInferenceModel),
+                })
+              }
+              onModelSelect={(model: AiModelId | null) =>
+                void updateInferenceSettings({ voiceInferenceModel: model })
+              }
+            />
+          )}
+          {inferenceError && (
+            <div
+              role="alert"
+              style={{
+                fontFamily: "var(--mono)",
+                fontSize: 11.5,
+                color: "var(--status-failed)",
+              }}
+            >
+              {inferenceError}
+            </div>
+          )}
+        </section>
         {VOICE_COMMANDS.map((cmd) => (
           <form
             key={cmd.id}
@@ -255,5 +371,52 @@ export function VoiceCommandsPage() {
         ))}
       </div>
     </SettingsSection>
+  );
+}
+
+function InferenceModeOption({
+  mode,
+  title,
+  description,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  mode: VoiceCommandInferenceMode;
+  title: string;
+  description: string;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 4,
+        padding: "11px 12px",
+        borderRadius: 8,
+        border: `1px solid ${selected ? "var(--accent-border)" : "var(--border)"}`,
+        background: selected ? "var(--accent-dim)" : "var(--surface-1, var(--surface-0))",
+        color: "var(--text)",
+        cursor: disabled ? "not-allowed" : "pointer",
+        textAlign: "left",
+        opacity: disabled ? 0.65 : 1,
+      }}
+    >
+      <span style={{ fontSize: 13, fontWeight: 700 }}>{title}</span>
+      <span style={{ fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.4 }}>
+        {description}
+      </span>
+      <span style={{ fontFamily: "var(--mono)", fontSize: 10.5, color: "var(--text-faint)" }}>
+        {mode}
+      </span>
+    </button>
   );
 }
